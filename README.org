@@ -57,8 +57,9 @@ and a method by its generic function, qualifiers and required specializers;
 =definition-undo-capture= records what installing a definition replaces and
 returns a function that restores it exactly:
 
-- function, generic function and macro bindings, macros and functions
-  replacing each other included;
+- function and macro bindings, including changes between the two, and new
+  generic functions. Capture refuses =defgeneric= on an existing generic
+  function because SBCL mutates its methods and options in place;
 - compiler macros;
 - one method, while leaving the generic function's other methods alone, and
   removing a generic function the method created;

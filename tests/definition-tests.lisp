@@ -113,3 +113,18 @@
                      :description "the previous class source is reinstalled"))
        (test-signals definition-irreversible
          (definition-undo-capture 'progn '(progn) package))))))
+
+(define-test generic-function-undo
+  (call-with-scratch-package
+   (lambda (package)
+     (let ((undo (definition-tests--install
+                  package "(defgeneric g (x) (:method ((x integer)) :old))")))
+       (scratch-evaluate package "(defmethod g ((x string)) :independent)")
+       (dolist (source '("(defgeneric g (x) (:method ((x integer)) :new))"
+                         "(defgeneric g (x))"))
+         (test-signals definition-irreversible
+           (definition-tests--install package source)))
+       (test-equal :old (scratch-evaluate package "(g 1)"))
+       (test-equal :independent (scratch-evaluate package "(g \"a\")"))
+       (funcall undo)
+       (test-assert (not (fboundp (find-symbol "G" package))))))))

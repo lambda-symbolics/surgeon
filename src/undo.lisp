@@ -41,9 +41,14 @@ DEFINITION-IRREVERSIBLE."))
 
 (defmethod definition-undo-capture ((operator (eql 'defgeneric)) definition package
                                     &key previous-source)
-  "Restore the replaced generic function binding, or its absence."
+  "Remove a new generic function, refusing in-place changes to an existing one."
   (declare (ignore package previous-source))
-  (undo--function-binding (second definition)))
+  (let ((name (second definition)))
+    (when (and (fboundp name) (typep (fdefinition name) 'generic-function))
+      (error 'definition-irreversible
+             :definition definition
+             :message    "DEFGENERIC would mutate the existing generic function in place."))
+    (undo--function-binding name)))
 
 (defmethod definition-undo-capture ((operator (eql 'defmacro)) definition package &key previous-source)
   "Restore the replaced macro binding, or its absence."
