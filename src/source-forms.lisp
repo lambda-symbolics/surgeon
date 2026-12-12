@@ -23,15 +23,15 @@
 (defun source-read-forms (source &key (package *package*))
   "Return every top-level form of SOURCE as a SOURCE-FORM, read in PACKAGE.
 
-Whitespace, line comments and nested block comments between forms are
-skipped, so each span covers exactly one form. Read-time evaluation is off."
+Skip comments, inactive branches and active feature prefixes, so each span
+covers just the form to replace. Read-time evaluation is off."
   (let ((stream      (make-string-input-stream source))
         (position    0)
         (forms       nil)
         (*read-eval* nil)
         (*package*   package))
     (loop
-      (setf position (source--next-form-start source position))
+      (setf position (source--active-form-start source stream position))
       (when (>= position (length source))
         (return (nreverse forms)))
       (file-position stream position)
@@ -40,6 +40,22 @@ skipped, so each span covers exactly one form. Read-time evaluation is off."
         (push (make-instance 'source-form :form form :start position :end end) forms)
         (setf position end)))))
 
+(-> source--active-form-start (string stream (integer 0)) (integer 0))
+(defun source--active-form-start (source stream start)
+  "Return the offset after top-level feature guards and suppressed forms."
+  (loop for position = (source--next-form-start source start)
+        unless (and (< (1+ position) (length source))
+                    (char= (char source position) #\#)
+                    (find (char source (1+ position)) "+-"))
+          return position
+        do (file-position stream (+ position 2))
+           (let ((feature  (let ((*package* (find-package '#:keyword)))
+                             (read-preserving-whitespace stream)))
+                 (positive (char= (char source (1+ position)) #\+)))
+             (unless (eq positive (not (null (sb-int:featurep feature))))
+               (let ((*read-suppress* t))
+                 (read-preserving-whitespace stream))))
+           (setf start (file-position stream))))
 (-> source-definition-match-p (source-form list) boolean)
 (defun source-definition-match-p (source-form definition)
   "Return true when SOURCE-FORM is a definition with DEFINITION's signature."

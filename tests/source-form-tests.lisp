@@ -48,6 +48,16 @@
            (test-signals definition-unsupported
              (source-replace-definition pathname "(progn 1)"))
            (test-signals form-count-error
-             (source-replace-definition pathname "(defun a ()) (defun b ())")))
+             (source-replace-definition pathname "(defun a ()) (defun b ())"))
+           (dolist (template '("#-sbcl (defun f () 0) #+sbcl ; guard~%~A"
+                               "#+(and sbcl) #|guard|# ~A #-sbcl (defun f () 0)"))
+             (let ((old "(defun f () 1)")
+                   (new "(defun f () 2)"))
+               (with-open-file (stream pathname :direction :output :if-exists :supersede)
+                 (format stream template old))
+               (multiple-value-bind (updated previous) (source-replace-definition pathname new)
+                 (test-equal old previous)
+                 (test-equal (format nil template new) updated)
+                 (test-equal updated (uiop:read-file-string pathname))))))
       (when (probe-file pathname)
         (delete-file pathname)))))
