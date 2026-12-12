@@ -114,6 +114,25 @@
        (test-signals definition-irreversible
          (definition-undo-capture 'progn '(progn) package))))))
 
+(define-test class-binding-ownership
+  (call-with-scratch-package
+   (lambda (package)
+     (flet ((value (source) (scratch-evaluate package source)))
+       (value "(defmethod shared ((x integer)) :original)")
+       (let ((undo (definition-tests--install
+                    package "(defclass box () ((v :accessor box-v :reader shared)))")))
+         (value "(defun unrelated () :later)")
+         (test-assert (value "(fboundp '(setf box-v))"))
+         (funcall undo)
+         (test-assert (not (value "(fboundp '(setf box-v))")))
+         (test-assert (not (value "(fboundp 'box-v)")))
+         (test-equal :later (value "(unrelated)"))
+         (test-equal :original (value "(shared 42)"))
+         (test-equal 1 (value "(length (sb-mop:generic-function-methods #'shared))")))
+       (let ((undo (definition-tests--install package "(defstruct cell data)")))
+         (test-assert (value "(fboundp '(setf cell-data))"))
+         (funcall undo)
+         (test-assert (value "(notany #'fboundp '(make-cell copy-cell cell-p cell-data (setf cell-data)))")))))))
 (define-test computed-eql-undo
   (call-with-scratch-package
    (lambda (package)

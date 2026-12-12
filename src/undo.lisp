@@ -212,20 +212,74 @@ DEFINITION-IRREVERSIBLE."))
 
 An existing class can only be restored from PREVIOUS-SOURCE, since a class
 object cannot be reinstated in place; without it the installation is refused."
-  (let ((name      (second definition))
-        (functions (package-functions-snapshot package)))
-    (when (and (find-class name nil) (null previous-source))
-      (error 'definition-irreversible
-             :definition definition
-             :message    "The existing class has no recoverable source, so its redefinition cannot be made reversible."))
-    (lambda ()
-      (if previous-source
-          (let ((*package* package))
-            (eval (read-one-form previous-source :read-eval nil :package package)))
-          (progn
-            (when (find-class name nil)
-              (setf (find-class name) nil))
-            (package-functions-restore package functions))))))
+  (let ((name (second definition)))
+    (cond
+      (previous-source
+       (lambda ()
+         (let ((*package* package))
+           (eval (read-one-form previous-source :read-eval nil :package package)))))
+      ((find-class name nil)
+       (error 'definition-irreversible
+              :definition definition
+              :message    "The existing class has no recoverable source."))
+      (t
+       (let ((functions (undo--class-functions definition package)))
+         (lambda ()
+           (let ((class (find-class name nil)))
+             (when class
+               (dolist (restore functions)
+                 (funcall restore class))
+               (setf (find-class name) nil)))))))))
+
+(-> undo--class-functions (list package) list)
+(defun undo--class-functions (definition package)
+  "Capture just the functions introduced by the new class or structure."
+  (if (eq (first definition) 'defstruct)
+      (loop for name in (undo--structure-names definition package)
+            for snapshot = (function-binding-snapshot name)
+            collect (let ((target name) (state snapshot))
+                      (lambda (class)
+                        (declare (ignore class))
+                        (function-binding-restore target state))))
+      (loop for slot in (fourth definition)
+            when (consp slot)
+              append (loop for (option name) on (rest slot) by #'cddr
+                           when (member option '(:reader :writer :accessor))
+                             collect (undo--accessor name)
+                           when (eq option ':accessor)
+                             collect (undo--accessor (list 'setf name))))))
+
+(-> undo--accessor (t) function)
+(defun undo--accessor (name)
+  "Remove only methods on the new class, dropping a newly empty generic."
+  (let ((existed-p (fboundp name)))
+    (lambda (class)
+      (let ((generic (and (fboundp name) (fdefinition name))))
+        (when (typep generic 'generic-function)
+          (dolist (method (closer-mop:generic-function-methods generic))
+            (when (member class (closer-mop:method-specializers method))
+              (remove-method generic method)))
+          (unless (or existed-p (closer-mop:generic-function-methods generic))
+            (fmakunbound name)))))))
+
+(-> undo--structure-names (list package) list)
+(defun undo--structure-names (definition package)
+  "Return the generated names of a simple DEFSTRUCT without options."
+  (let ((name (symbol-name (second definition)))
+        (slots (cddr definition)))
+    (when (stringp (first slots))
+      (pop slots))
+    (flet ((generated (format-string &rest arguments)
+             (intern (apply #'format nil format-string arguments) package)))
+      (list* (generated "MAKE-~A" name)
+             (generated "COPY-~A" name)
+             (generated "~A-P" name)
+             (loop for slot in slots
+                   for parts = (if (consp slot) slot (list slot))
+                   for reader = (generated "~A-~A" name (symbol-name (first parts)))
+                   collect reader
+                   unless (getf (cddr parts) :read-only)
+                     collect (list 'setf reader))))))
 
 (-> undo--restore-info (symbol &key (:category keyword) (:kind keyword) (:snapshot list)) null)
 (defun undo--restore-info (name &key category kind snapshot)
