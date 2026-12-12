@@ -114,6 +114,16 @@
        (test-signals definition-irreversible
          (definition-undo-capture 'progn '(progn) package))))))
 
+(define-test computed-eql-undo
+  (call-with-scratch-package
+   (lambda (package)
+     (scratch-evaluate package "(defparameter *counter* 0)")
+     (scratch-evaluate package "(defmethod classify (x) :default)")
+     (test-signals definition-irreversible
+       (definition-tests--install
+        package "(defmethod classify ((x (eql (incf *counter*)))) :new)"))
+     (test-equal 0 (scratch-evaluate package "*counter*"))
+     (test-equal :default (scratch-evaluate package "(classify 1)")))))
 (define-test generic-function-undo
   (call-with-scratch-package
    (lambda (package)

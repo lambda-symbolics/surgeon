@@ -67,13 +67,13 @@ DEFINITION-IRREVERSIBLE."))
 (defmethod definition-undo-capture ((operator (eql 'defmethod)) definition package
                                     &key previous-source)
   "Remove the installed method, reinstate the method it replaced, and drop a new generic function."
-  (declare (ignore previous-source))
-  (let ((name (second definition)))
-    (multiple-value-bind (generic-function method) (undo--find-method definition package)
+  (declare (ignore package previous-source))
+  (multiple-value-bind (name qualifiers specializers) (undo--method-components definition)
+    (multiple-value-bind (generic-function method) (undo--find-method name qualifiers specializers)
       (let ((generic-function-existed-p (typep generic-function 'generic-function)))
         (lambda ()
           (multiple-value-bind (current-generic-function current-method)
-              (undo--find-method definition package)
+              (undo--find-method name qualifiers specializers)
             (when current-method
               (remove-method current-generic-function current-method))
             (when method
@@ -235,8 +235,8 @@ object cannot be reinstated in place; without it the installation is refused."
       (sb-int:clear-info category kind name))
   nil)
 
-(-> undo--method-components (list package) (values t list list))
-(defun undo--method-components (definition package)
+(-> undo--method-components (list) (values t list list))
+(defun undo--method-components (definition)
   "Return DEFMETHOD DEFINITION's generic function name, qualifiers and specializer objects."
   (multiple-value-bind (qualifiers lambda-list) (definition--method-parts definition)
     (values
@@ -244,23 +244,21 @@ object cannot be reinstated in place; without it the installation is refused."
      qualifiers
      (loop for specializer in (method-specializers lambda-list)
            collect (cond
-                     ((eq specializer t)
-                      (find-class 't))
-                     ((and (consp specializer) (eq (first specializer) 'eql))
-                      (closer-mop:intern-eql-specializer
-                       (let ((*package* package))
-                         (eval (second specializer)))))
-                     ((symbolp specializer)
-                      (find-class specializer))
-                     (t
-                      (find-class (let ((*package* package))
-                                    (eval specializer)))))))))
+                   ((symbolp specializer)
+                    (find-class specializer))
+                   ((and (consp specializer) (eq (first specializer) 'eql)
+                         (constantp (second specializer)))
+                    (closer-mop:intern-eql-specializer
+                     (sb-int:constant-form-value (second specializer))))
+                   (t
+                    (error 'definition-irreversible
+                           :definition definition
+                           :message    "Method undo requires class or constant EQL specializers.")))))))
 
-(-> undo--find-method (list package) (values t t))
-(defun undo--find-method (definition package)
-  "Return the generic function DEFINITION extends and its current matching method, if any."
-  (multiple-value-bind (name qualifiers specializers) (undo--method-components definition package)
-    (let ((generic-function (and (fboundp name) (fdefinition name))))
-      (values generic-function
-              (and (typep generic-function 'generic-function)
-                   (find-method generic-function qualifiers specializers nil))))))
+(-> undo--find-method (t list list) (values t t))
+(defun undo--find-method (name qualifiers specializers)
+  "Return the generic function and matching method for a captured signature."
+  (let ((generic-function (and (fboundp name) (fdefinition name))))
+    (values generic-function
+            (and (typep generic-function 'generic-function)
+                 (find-method generic-function qualifiers specializers nil)))))

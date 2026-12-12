@@ -62,7 +62,8 @@ returns a function that restores it exactly:
   function because SBCL mutates its methods and options in place;
 - compiler macros;
 - one method, while leaving the generic function's other methods alone, and
-  removing a generic function the method created;
+  removing a generic function the method created. Use constant expressions for
+  =eql= specializers so capture can identify the method without running user code;
 - variable values together with SBCL's recorded variable kind;
 - SBCL's type record for =deftype=, with its caches dropped;
 - classes, structures and conditions, by reinstalling the previous source or
